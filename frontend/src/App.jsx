@@ -113,6 +113,9 @@ const Modal = ({ isOpen, title, onClose, children }) => {
     useEffect(() => {
         if (!isOpen) return;
 
+        const originalOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+
         const handleKeyDown = (event) => {
             if (event.key === 'Escape') {
                 onClose();
@@ -120,19 +123,24 @@ const Modal = ({ isOpen, title, onClose, children }) => {
         };
 
         window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
+        return () => {
+            window.removeEventListener('keydown', handleKeyDown);
+            document.body.style.overflow = originalOverflow;
+        };
     }, [isOpen, onClose]);
 
     if (!isOpen) return null;
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-            <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">
-                <div className="mb-4 flex items-center justify-between">
+            <div className="w-full max-w-2xl max-h-[90vh] overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900">
+                <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-700">
                     <h2 className="text-xl font-semibold text-slate-800 dark:text-slate-100">{title}</h2>
                     <button onClick={onClose} className="rounded-full p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700"><X size={18} /></button>
                 </div>
-                {children}
+                <div className="max-h-[calc(90vh-72px)] overflow-y-auto px-6 py-5">
+                    {children}
+                </div>
             </div>
         </div>
     );
@@ -660,7 +668,7 @@ function App() {
                             ))}
                         </div>
 
-                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-pre-wrap">
+                        <div className="max-h-[50vh] overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 text-slate-700 whitespace-pre-wrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                             {previewPrompt.content}
                         </div>
 
