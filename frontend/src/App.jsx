@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Heart, Pin, Copy, Trash2, Pencil, Plus, Upload, Download, Search, Sparkles, Sun, Moon, GripVertical, Star, X, Check, Filter } from 'lucide-react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Heart, Pin, Copy, Trash2, Pencil, Plus, Upload, Download, Search, Sparkles, Sun, Moon, GripVertical, X, Check, Filter, Eye } from 'lucide-react';
 import { CATEGORIES, CATEGORY_COLORS } from './constants/categories';
 import { usePrompts } from './context/PromptContext';
 
@@ -51,12 +51,12 @@ const sortPrompts = (items, sortMode) => {
     return list;
 };
 
-const PromptCard = ({ prompt, onDelete, onEdit, onDuplicate, onFavorite, onPin, onCopy, onDragStart, onDrop, onDragOver, isDragging, activeFilter }) => {
+const PromptCard = memo(function PromptCard({ prompt, onDelete, onEdit, onDuplicate, onFavorite, onPin, onView, onCopy, onDragStart, onDrop, onDragOver, isDragging, canDrag }) {
     const categoryColor = CATEGORY_COLORS[prompt.category] || 'bg-slate-500';
 
     return (
         <article
-            draggable={activeFilter === 'all' && !activeFilter?.search ? true : false}
+            draggable={canDrag}
             onDragStart={(event) => onDragStart(event, prompt._id)}
             onDragOver={onDragOver}
             onDrop={(event) => onDrop(event, prompt._id)}
@@ -96,6 +96,7 @@ const PromptCard = ({ prompt, onDelete, onEdit, onDuplicate, onFavorite, onPin, 
             <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-300">
                 <span>Updated {formatDate(prompt.updatedAt || prompt.createdAt)}</span>
                 <div className="flex items-center gap-1">
+                    <button onClick={() => onView(prompt)} className="rounded-full p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700" aria-label="View prompt"><Eye size={15} /></button>
                     <button onClick={() => onCopy(prompt)} className="rounded-full p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700" aria-label="Copy prompt"><Copy size={15} /></button>
                     <button onClick={() => onEdit(prompt)} className="rounded-full p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700" aria-label="Edit prompt"><Pencil size={15} /></button>
                     <button onClick={() => onDelete(prompt._id)} className="rounded-full p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-slate-700" aria-label="Delete prompt"><Trash2 size={15} /></button>
@@ -106,12 +107,12 @@ const PromptCard = ({ prompt, onDelete, onEdit, onDuplicate, onFavorite, onPin, 
             </div>
         </article>
     );
-};
+});
 
 const Modal = ({ isOpen, title, onClose, children }) => {
-    if (!isOpen) return null;
-
     useEffect(() => {
+        if (!isOpen) return;
+
         const handleKeyDown = (event) => {
             if (event.key === 'Escape') {
                 onClose();
@@ -120,7 +121,9 @@ const Modal = ({ isOpen, title, onClose, children }) => {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [onClose]);
+    }, [isOpen, onClose]);
+
+    if (!isOpen) return null;
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
@@ -130,6 +133,22 @@ const Modal = ({ isOpen, title, onClose, children }) => {
                     <button onClick={onClose} className="rounded-full p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700"><X size={18} /></button>
                 </div>
                 {children}
+            </div>
+        </div>
+    );
+};
+
+const ConfirmDialog = ({ isOpen, message, onCancel, onConfirm }) => {
+    if (!isOpen) return null;
+
+    return (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-4">
+            <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900">
+                <p className="mb-4 text-base font-medium text-slate-800 dark:text-slate-100">{message}</p>
+                <div className="flex justify-end gap-3">
+                    <button onClick={onCancel} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">Cancel</button>
+                    <button onClick={onConfirm} className="rounded-xl bg-rose-500 px-4 py-2 text-sm font-medium text-white hover:bg-rose-600">Delete</button>
+                </div>
             </div>
         </div>
     );
@@ -156,14 +175,17 @@ function App() {
     const [errors, setErrors] = useState({});
     const [saving, setSaving] = useState(false);
     const [search, setSearch] = useState('');
+    const [searchDebounced, setSearchDebounced] = useState('');
     const [selectedCategory, setSelectedCategory] = useState('All');
     const [favoritesOnly, setFavoritesOnly] = useState(false);
     const [sortBy, setSortBy] = useState('newest');
     const [toast, setToast] = useState(null);
     const [draggedId, setDraggedId] = useState(null);
     const [theme, setTheme] = useState(() => localStorage.getItem('ai-prompt-theme') || 'light');
-    const searchInputRef = useRef(null);
+    const [deleteTarget, setDeleteTarget] = useState(null);
+    const [previewPrompt, setPreviewPrompt] = useState(null);
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+    const searchInputRef = useRef(null);
 
     useEffect(() => {
         document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -171,13 +193,12 @@ function App() {
     }, [theme]);
 
     useEffect(() => {
-        const timer = setTimeout(() => {
-            if (searchInputRef.current && document.activeElement !== document.body) {
-                return;
-            }
-        }, 50);
-        return () => clearTimeout(timer);
-    }, []);
+        const timeoutId = setTimeout(() => {
+            setSearchDebounced(search);
+        }, 250);
+
+        return () => clearTimeout(timeoutId);
+    }, [search]);
 
     useEffect(() => {
         const onKeyDown = (event) => {
@@ -200,8 +221,10 @@ function App() {
         return () => clearTimeout(timer);
     }, [toast]);
 
+    const isFilterActive = Boolean(searchDebounced.trim()) || selectedCategory !== 'All' || favoritesOnly;
+
     const filteredPrompts = useMemo(() => {
-        const query = search.trim().toLowerCase();
+        const query = searchDebounced.trim().toLowerCase();
 
         const list = prompts.filter((prompt) => {
             const matchesSearch = !query || `${prompt.title} ${prompt.content}`.toLowerCase().includes(query);
@@ -211,7 +234,7 @@ function App() {
         });
 
         return sortPrompts(list, sortBy);
-    }, [prompts, search, selectedCategory, favoritesOnly, sortBy]);
+    }, [prompts, searchDebounced, selectedCategory, favoritesOnly, sortBy]);
 
     const stats = useMemo(() => {
         const now = Date.now();
@@ -295,15 +318,16 @@ function App() {
         }
     };
 
-    const handleDelete = async (id) => {
-        const confirmed = window.confirm('Delete this prompt?');
-        if (!confirmed) return;
+    const confirmDelete = async () => {
+        if (!deleteTarget) return;
 
         try {
-            await removePrompt(id);
+            await removePrompt(deleteTarget);
             setToast({ type: 'success', message: 'Prompt deleted' });
         } catch (error) {
             setToast({ type: 'error', message: error.message || 'Could not delete prompt' });
+        } finally {
+            setDeleteTarget(null);
         }
     };
 
@@ -341,8 +365,13 @@ function App() {
         }
     };
 
+    const handlePreviewCopy = async () => {
+        if (!previewPrompt) return;
+        await handleCopy(previewPrompt);
+    };
+
     const handleDragStart = (event, id) => {
-        if (search || selectedCategory !== 'All' || favoritesOnly) {
+        if (isFilterActive) {
             event.preventDefault();
             return;
         }
@@ -352,7 +381,7 @@ function App() {
 
     const handleDrop = async (event, targetId) => {
         event.preventDefault();
-        if (!draggedId || draggedId === targetId || search || selectedCategory !== 'All' || favoritesOnly) return;
+        if (!draggedId || draggedId === targetId || isFilterActive) return;
 
         const nextList = [...prompts].sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
         const draggedIndex = nextList.findIndex((item) => item._id === draggedId);
@@ -527,9 +556,9 @@ function App() {
                                 <Filter size={18} />
                             </button>
                             <div className="text-sm text-slate-500 dark:text-slate-400">
-                                {search || selectedCategory !== 'All' || favoritesOnly ? 'Filtered view' : 'All prompts'}
+                                {isFilterActive ? 'Filtered view' : 'All prompts'}
                             </div>
-                            {search || selectedCategory !== 'All' || favoritesOnly ? (
+                            {isFilterActive ? (
                                 <div className="text-xs text-slate-500 dark:text-slate-400">Drag-and-drop is disabled while filters are active.</div>
                             ) : null}
                         </div>
@@ -548,17 +577,18 @@ function App() {
                                     <PromptCard
                                         key={prompt._id}
                                         prompt={prompt}
-                                        onDelete={handleDelete}
+                                        onDelete={setDeleteTarget}
                                         onEdit={openEditModal}
                                         onDuplicate={handleDuplicate}
                                         onFavorite={(id) => handleToggle(id, 'favorite')}
                                         onPin={(id) => handleToggle(id, 'pinned')}
+                                        onView={setPreviewPrompt}
                                         onCopy={handleCopy}
                                         onDragStart={handleDragStart}
                                         onDrop={handleDrop}
                                         onDragOver={(event) => event.preventDefault()}
                                         isDragging={draggedId === prompt._id}
-                                        activeFilter={search || selectedCategory !== 'All' || favoritesOnly ? 'filtered' : 'all'}
+                                        canDrag={!isFilterActive}
                                     />
                                 ))}
                             </div>
@@ -609,6 +639,49 @@ function App() {
                     </div>
                 </div>
             </Modal>
+
+            <Modal isOpen={Boolean(previewPrompt)} title="Prompt Preview" onClose={() => setPreviewPrompt(null)}>
+                {previewPrompt && (
+                    <div className="space-y-4">
+                        <div>
+                            <p className="mb-1 text-xs font-semibold uppercase tracking-[0.2em] text-primary">{previewPrompt.category}</p>
+                            <h3 className="text-2xl font-semibold text-slate-800 dark:text-slate-100">{previewPrompt.title}</h3>
+                        </div>
+
+                        {previewPrompt.description && (
+                            <p className="text-sm text-slate-600 dark:text-slate-300">{previewPrompt.description}</p>
+                        )}
+
+                        <div className="flex flex-wrap gap-2">
+                            {(previewPrompt.tags || []).map((tag) => (
+                                <span key={tag} className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-medium text-slate-500 dark:bg-slate-700 dark:text-slate-200">
+                                    #{tag}
+                                </span>
+                            ))}
+                        </div>
+
+                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-pre-wrap">
+                            {previewPrompt.content}
+                        </div>
+
+                        <div className="flex justify-end gap-3 pt-2">
+                            <button onClick={() => setPreviewPrompt(null)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
+                                Close
+                            </button>
+                            <button onClick={handlePreviewCopy} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-white hover:bg-teal-700">
+                                <Copy size={15} /> Copy Prompt
+                            </button>
+                        </div>
+                    </div>
+                )}
+            </Modal>
+
+            <ConfirmDialog
+                isOpen={Boolean(deleteTarget)}
+                message="Delete this prompt permanently?"
+                onCancel={() => setDeleteTarget(null)}
+                onConfirm={confirmDelete}
+            />
 
             {usingFallback && (
                 <div className="fixed bottom-5 left-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-700 shadow-soft dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200">
