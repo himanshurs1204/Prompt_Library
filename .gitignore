@@ -139,4 +139,5 @@ dist
 #personal ingnore files
 .github/
 AI_Prompt*
+atlas-credentials.env
 
